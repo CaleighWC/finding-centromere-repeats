@@ -211,6 +211,7 @@ end
 
 sorted_contig_names, sorted_contig_lengths, bins = rows_from_dict(dict_file)
 
+
 # Fake data for line plot
 data = rand.(sorted_contig_lengths)
 # Fake data for density plot
@@ -218,6 +219,54 @@ data2 = []
 for length in sorted_contig_lengths
     push!(data2, rand(5000).*length)
 end
+
+# Function to quickly window the density measurements to make plotting easier
+# Input is a vector for density data for a single chromosome, not the multi-
+# chromosome list of density data. 
+# Actually, I realized this approach I've started is more for the line data. 
+# Density requires another approach. 
+function windowed_values(density_data; winsize = 100000)
+
+    uplim = length(density_data)
+    win_starts = 1:winsize:uplim
+
+    win_data = []
+
+    for (i, start) in enumerate(win_starts)
+
+        # Get the theoretical final base of this window 
+        win_may_end = start+(winsize-1)
+
+        # Check if win_end is less than the total length and adjust the end of
+        the range accordingly
+        if win_may_end <= uplim
+            win_real_end = win_may_end
+        elseif win_may_end >> uplim
+            win_real_end = uplim
+        end
+
+    end
+
+end
+
+# This is a quick and dirty(?) way to window the density data, where each
+# "event" is simply moved to the closest bin of bases containing the base
+# where it actually occurs. It operates on a single vector of density data, 
+# where each entry in the vector is the bp position of an "event" of interest 
+# in the genome. This way of handling the data doesn't get rid of any events
+# or turn them into average coverages per base. 
+function windowed_density(density_data; winsize = 100000)
+    # Divide the data by the window size
+    div_data = density_data ./ winsize
+    # Round the data to an integer. There is no bin 0, Bin 1 is 0-winsize, etc
+    return (round.(Ref(Int), div_data)) .+ 1
+end
+
+# Test windowed density
+
+windowed_density(data2[1])
+
+
 
 using CairoMakie
 
