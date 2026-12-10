@@ -220,34 +220,42 @@ for length in sorted_contig_lengths
     push!(data2, rand(5000).*length)
 end
 
-# Function to quickly window the density measurements to make plotting easier
-# Input is a vector for density data for a single chromosome, not the multi-
-# chromosome list of density data. 
-# Actually, I realized this approach I've started is more for the line data. 
-# Density requires another approach. 
-function windowed_values(density_data; winsize = 100000)
+# Function to average line plot values over windows when there is one value
+# per base. Windows are non-overlapping and the function accepts a single
+# vector for one contig. (For multiple contigs, use broadcasting.) 
+function windowed_values(data; winsize = 100000)
 
-    uplim = length(density_data)
+    uplim = length(data)
     win_starts = 1:winsize:uplim
 
     win_data = []
 
-    for (i, start) in enumerate(win_starts)
+    for start in win_starts
 
         # Get the theoretical final base of this window 
         win_may_end = start+(winsize-1)
 
         # Check if win_end is less than the total length and adjust the end of
-        the range accordingly
+        # this window accordingly
         if win_may_end <= uplim
             win_real_end = win_may_end
-        elseif win_may_end >> uplim
+        elseif win_may_end > uplim
             win_real_end = uplim
         end
 
+        # sum values in this window and divide by length, then push
+        this_win_sum = sum(data[start:win_real_end])
+        this_win_length = length(data[start:win_real_end])
+        push!(win_data, (this_win_sum / this_win_length))
+
     end
 
+    return win_data
+
 end
+
+# Test windowed_values
+windowed_values(data[1])
 
 # This is a quick and dirty(?) way to window the density data, where each
 # "event" is simply moved to the closest bin of bases containing the base
@@ -258,15 +266,22 @@ end
 function windowed_density(density_data; winsize = 100000)
     # Divide the data by the window size
     div_data = density_data ./ winsize
-    # Round the data to an integer. There is no bin 0, Bin 1 is 0-winsize, etc
-    return (round.(Ref(Int), div_data)) .+ 1
+    # Round the data to the nearest integer, including 0.
+    return (round.(Ref(Int), div_data))
 end
 
 # Test windowed density
 
 windowed_density(data2[1])
 
+# Function to get new length from the contig length for plotting windowed data
+# It must return at least 1, because even chromosomes with length less than 
+# half the window size will still have 1 bin for their data. 
+function windowed_length(length; winsize = 100000)
 
+    new_length = ceil(Int, (length / winsize))
+
+end
 
 using CairoMakie
 
@@ -274,7 +289,7 @@ function plot_chromosome_data(contig_names, contig_lengths, rows, data1, data2;
                                 width_constant=5,
                                 xtickstep=20)
 
-    f = Figure(size = (1000,1000))
+    f = Figure(size = (1000,3000))
 
 # Make an empty vector to store axis objects created in the loop
 # Not needed for now
@@ -308,9 +323,8 @@ placeinrow = fill(0, length(unique(rows)))
 
         CairoMakie.lines!(ax, 1:contig_lengths[i], data1[i], color = (:red, 0.3))
 
-        CairoMakie.density!(bo, data2[i], color=(:blue, 0.3))
-        #CairoMakie.scatter!(bo, data2[i], fill(0.01, length(data2[i])), color=(:green, 0.3), marker=:vline)
-        CairoMakie.vlines!(bo, data2[i]; ymin = 0, ymax = 0.1, color=(:green, 0.3))
+        CairoMakie.vlines!(bo, data2[i]; color=(:gray, 0.05))
+        CairoMakie.density!(bo, data2[i], color=(:blue))
 
     end 
 
@@ -320,25 +334,61 @@ placeinrow = fill(0, length(unique(rows)))
 
 end
 
-# test
+function plot_windowed_chromosome_data(contig_names, contig_lengths, rows, data1, data2;
+                                        # 100 kb windows are the default
+                                        winsize=100000,
+                                        width_constant=1,
+                                        xtickstep=20)
 
-plot_chromosome_data(sorted_contig_names[1:3], sorted_contig_lengths[1:3], bins[1:3], data[1:3], data2[1:3];
-    width_constant=0.0000001, xtickstep=1000000)
+    win_contig_lengths = windowed_length.(contig_lengths; winsize=winsize)
 
-test_names = ["chr1", "chr2", "chr3"]
-test_lengths = [100000, 50000, 40000]
-test_rows = [1, 2, 2]
-test_data = rand.(test_lengths)
-test_data2 = []
-for length in test_lengths
-    push!(test_data2, rand(5000).*length)
+    win_data = windowed_values.(data1; winsize=winsize)
+
+    win_data2 = windowed_density.(data2; winsize=winsize)
+
+    plot_chromosome_data(contig_names, win_contig_lengths, rows, win_data, win_data2;
+                    width_constant=width_constant,
+                    xtickstep=xtickstep)
+
 end
 
-plot_chromosome_data(
-    test_names,
-    test_lengths,
-    test_rows,
-    test_data,
-    test_data2,
-    width_constant=.01,
-    xtickstep=100000)
+# test
+
+plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1:20], bins[1:20], data[1:20], data2[1:20];
+    width_constant=.8, xtickstep=100)
+
+
+using GenomicFeatures
+using XAM
+
+function queries_and_ranges_from_BAM(chr::AbstractString, 
+                        #query::AbstractString,
+                        BAM_path::AbstractString;
+                        index_path::AbstractString = "$(BAM_path).bai")
+
+    # Define an interval spanning the entire chosen chromosome
+    chr_full = Interval(chr, 1, typemax(Int))
+
+    # Make a vector to collect desired records
+    matching_records = []
+
+    # Open BAM reader
+    reader = open(BAM.Reader, BAM_path, index=index_path)
+
+    # Add records on this chromosome for the chosen query name to the vector
+    for record in eachoverlap(reader, chr, 1:160167000)
+         #if BAM.tempname(record) == query
+
+        push!(matching_records, record)
+         #end
+    end
+    close(reader)
+
+    return matching_records
+
+end
+
+# Test density_from_BAM
+
+#test = density_from_BAM("gw2", "ALLY_1223_299656953", "combined_vs_ref.bam")
+test = density_from_BAM("gw2", "combined_vs_ref.bam")
