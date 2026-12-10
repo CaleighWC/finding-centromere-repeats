@@ -361,34 +361,106 @@ plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1
 using GenomicFeatures
 using XAM
 
-function queries_and_ranges_from_BAM(chr::AbstractString, 
-                        #query::AbstractString,
+function queries_and_ranges_from_BAM(chr::AbstractString,
+                        range::UnitRange,
                         BAM_path::AbstractString;
                         index_path::AbstractString = "$(BAM_path).bai")
 
-    # Define an interval spanning the entire chosen chromosome
-    chr_full = Interval(chr, 1, typemax(Int))
+    # Make a vector to collect query names
+    q_names::Vector{AbstractString} = []
 
-    # Make a vector to collect desired records
-    matching_records = []
+    # Make a vector to collect positions for the alignments
+    pos::Vector{Int64} = []
 
     # Open BAM reader
     reader = open(BAM.Reader, BAM_path, index=index_path)
 
     # Add records on this chromosome for the chosen query name to the vector
-    for record in eachoverlap(reader, chr, 1:160167000)
-         #if BAM.tempname(record) == query
-
-        push!(matching_records, record)
-         #end
+    for record in eachoverlap(reader, chr, range)
+        push!(q_names, BAM.tempname(record))
+        push!(pos, BAM.position(record))
     end
     close(reader)
 
-    return matching_records
+    return q_names, pos
 
 end
 
-# Test density_from_BAM
+# Test queries and ranges from chr
 
-#test = density_from_BAM("gw2", "ALLY_1223_299656953", "combined_vs_ref.bam")
-test = density_from_BAM("gw2", "combined_vs_ref.bam")
+testname, testpos = queries_and_ranges_from_BAM("gw2", 1:150000, "combined_vs_ref.bam")
+
+# Get density data from chromosomes
+
+function density_from_BAM(names, 
+                        lengths, 
+                        BAM; 
+                        index_path="$(BAM).bai")
+
+    densities = []
+
+    for (i, name) in enumerate(names)
+
+        push!(densities, queries_and_ranges_from_BAM(name, 1:lengths[i], BAM; index_path=index_path)[2])
+
+    end
+
+    return densities
+
+end
+
+# Test
+
+sorted_densities = density_from_BAM(sorted_contig_names, sorted_contig_lengths, "combined_vs_ref.bam")
+
+plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1:20], bins[1:20], data[1:20], sorted_densities[1:20];
+    width_constant=.8, xtickstep=100)
+
+# Positions extracted into my format from the dataframe Darren sent me
+function data_from_Darren(name, chrs, first_pos, last_pos, values)
+    inds = findall(chrs.==name)
+    firsts = first_pos[inds]
+    lasts = last_pos[inds]
+
+    # Create silly vector where everything in the window has the avg value
+    # The end of the last window should hopefully be the same as the length
+    # of the chromosome...
+    silly = Vector{Float64}(undef, maximum(lasts))
+    for (i, first) in enumerate(firsts)
+        silly[first:lasts[i]] .= values[inds[i]]
+    end
+
+    return silly
+end
+
+# Test
+
+test3 = data_from_Darren("gw1", windowed_pos_all.chrom, 
+                            windowed_pos_all.first_position, 
+                            windowed_pos_all.last_position,
+                            windowed_ViSHet_all)
+
+function collate_darren_data(names, chrs, first_pos, last_pos, values)
+
+    data = []
+    available = Set(chrs)
+
+    for name in names
+
+        if !(name in available)
+        @warn "Skipping \"$name\": no windows found"
+            continue
+        end
+        this_chr_data = data_from_Darren(name, chrs, first_pos, last_pos, values)
+        push!(data, this_chr_data)
+    end
+
+    return data
+
+end
+
+vals_from_darren = collate_darren_data(sorted_contig_names, windowed_pos_all.chrom, 
+                            windowed_pos_all.first_position, 
+                            windowed_pos_all.last_position,
+                            windowed_ViSHet_all)
+
