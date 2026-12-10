@@ -416,16 +416,20 @@ sorted_densities = density_from_BAM(sorted_contig_names, sorted_contig_lengths, 
 plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1:20], bins[1:20], data[1:20], sorted_densities[1:20];
     width_constant=.8, xtickstep=100)
 
+# Load data from Darren 
+using JLD2
+using DataFrames
+
+@load "windowed_ViSHet_all.jld2"
+
 # Positions extracted into my format from the dataframe Darren sent me
-function data_from_Darren(name, chrs, first_pos, last_pos, values)
+function data_from_Darren(name, length, chrs, first_pos, last_pos, values)
     inds = findall(chrs.==name)
     firsts = first_pos[inds]
     lasts = last_pos[inds]
 
     # Create silly vector where everything in the window has the avg value
-    # The end of the last window should hopefully be the same as the length
-    # of the chromosome...
-    silly = Vector{Float64}(undef, maximum(lasts))
+    silly = fill(0.0, length)
     for (i, first) in enumerate(firsts)
         silly[first:lasts[i]] .= values[inds[i]]
     end
@@ -435,23 +439,23 @@ end
 
 # Test
 
-test3 = data_from_Darren("gw1", windowed_pos_all.chrom, 
+test3 = data_from_Darren("gw1", 121941280, windowed_pos_all.chrom, 
                             windowed_pos_all.first_position, 
                             windowed_pos_all.last_position,
                             windowed_ViSHet_all)
 
-function collate_darren_data(names, chrs, first_pos, last_pos, values)
+function collate_darren_data(names, lengths, chrs, first_pos, last_pos, values)
 
     data = []
     available = Set(chrs)
 
-    for name in names
+    for (i, name) in enumerate(names)
 
         if !(name in available)
         @warn "Skipping \"$name\": no windows found"
             continue
         end
-        this_chr_data = data_from_Darren(name, chrs, first_pos, last_pos, values)
+        this_chr_data = data_from_Darren(name, lengths[i], chrs, first_pos, last_pos, values)
         push!(data, this_chr_data)
     end
 
@@ -459,8 +463,10 @@ function collate_darren_data(names, chrs, first_pos, last_pos, values)
 
 end
 
-vals_from_darren = collate_darren_data(sorted_contig_names, windowed_pos_all.chrom, 
+vals_from_darren = collate_darren_data(sorted_contig_names, sorted_contig_lengths, windowed_pos_all.chrom, 
                             windowed_pos_all.first_position, 
                             windowed_pos_all.last_position,
                             windowed_ViSHet_all)
 
+plot_windowed_chromosome_data(sorted_contig_names[1:19], sorted_contig_lengths[1:19], bins[1:19], vals_from_darren[1:19], sorted_densities[1:19];
+    width_constant=.8, xtickstep=100)
