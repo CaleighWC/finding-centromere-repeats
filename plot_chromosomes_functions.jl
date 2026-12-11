@@ -222,7 +222,7 @@ end
 
 # Function to average line plot values over windows when there is one value
 # per base. Windows are non-overlapping and the function accepts a single
-# vector for one contig. (For multiple contigs, use broadcasting.) 
+# vector for one contig. (For multiple contigs, broadcast this function.) 
 function windowed_values(data; winsize = 100000)
 
     uplim = length(data)
@@ -257,12 +257,16 @@ end
 # Test windowed_values
 windowed_values(data[1])
 
-# This is a quick and dirty(?) way to window the density data, where each
-# "event" is simply moved to the closest bin of bases containing the base
-# where it actually occurs. It operates on a single vector of density data, 
-# where each entry in the vector is the bp position of an "event" of interest 
-# in the genome. This way of handling the data doesn't get rid of any events
-# or turn them into average coverages per base. 
+#= This is a quick and dirty(?) way to window the density data, where each
+    feature is simply moved to the bin of bases containing the base
+    where it occurs. It operates on a single vector of density data, 
+    where each entry in the vector is the bp position of a feature of interest 
+    in the genome. This way of handling the data doesn't get rid of any events
+    or turn them into average coverages per base, it just means that the prior 
+    file had entries at 2, 4, and 7 base pairs, and the window size were 10, 
+    the result of this function will be all three entries being changed to 1,
+    indicating the first window.
+=#
 function windowed_density(density_data; winsize = 100000)
     # Divide the data by the window size
     div_data = density_data ./ winsize
@@ -274,9 +278,9 @@ end
 
 windowed_density(data2[1])
 
-# Function to get new length from the contig length for plotting windowed data
-# It must return at least 1, because even chromosomes with length less than 
-# half the window size will still have 1 bin for their data. 
+#= Function to get new length from the contig length for plotting windowed data
+    It must return at least 1, because even chromosomes with length less than 
+    half the window size will still have 1 bin for their data. =#
 function windowed_length(length; winsize = 100000)
 
     new_length = ceil(Int, (length / winsize))
@@ -284,6 +288,11 @@ function windowed_length(length; winsize = 100000)
 end
 
 using CairoMakie
+
+#= Make a plot that contains stacked axes for each chromosome, with the bottom
+    axis containing density data and the top axis containing line plot data
+    with one entry per base. 
+=# 
 
 function plot_chromosome_data(contig_names, contig_lengths, rows, data1, data2;
                                 width_constant=5,
@@ -361,6 +370,12 @@ plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1
 using GenomicFeatures
 using XAM
 
+#= This function takes a chromosome, range, BAM path, and BAM index path as
+    input. It outputs a vector with the names of the query sequences for the
+    alignments along with a vector of the leftmost position of the alignments
+    relative to the reference. This can be used as input to the density
+    windowing function. =#
+
 function queries_and_ranges_from_BAM(chr::AbstractString,
                         range::UnitRange,
                         BAM_path::AbstractString;
@@ -390,7 +405,8 @@ end
 
 testname, testpos = queries_and_ranges_from_BAM("gw2", 1:150000, "combined_vs_ref.bam")
 
-# Get density data from chromosomes
+#= This function gets density data from multiple chromosomes. (Why didn't I
+    just broadcast? Maybe it's related to also iterating over the lengths.) =# 
 
 function density_from_BAM(names, 
                         lengths, 
@@ -420,10 +436,36 @@ plot_windowed_chromosome_data(sorted_contig_names[1:20], sorted_contig_lengths[1
 using JLD2
 using DataFrames
 
+#= This is a file Darren emailed me which has two structs in it: One is a
+    dataframe containing information about the SNP windows he used to
+    calculate ViSHet, and the second is a vector of the ViSHet values, one
+    for each window. Notably, all the chromosomes are labeled in the dataframe
+    so I will need to separate their data into separate vectors to fit it into
+    the format my script is currently using. =#
 @load "windowed_ViSHet_all.jld2"
 
-# Positions extracted into my format from the dataframe Darren sent me
-function data_from_Darren(name, length, chrs, first_pos, last_pos, values)
+#= Turn columns from the dataframe along with from Darren into a vector with
+    an entry for each base in the chromsome. All the bases within a given
+    window described in the dataframe are given the average ViSHet calculated
+    for that window. This is a bit backwards since I am taking average data 
+    and applying it back to the things it was averaged over, but I did it 
+    because I had already written my own windowing script that expects a value
+    per base before subsampling. It was easier to do this than to restructure
+    the other functions to accept a different type of input, especially since
+    this input from Darren is more of a one-time thing and not a pipeline. =#
+
+function data_from_Darren(# Name of desired chromosome
+                        name, 
+                        # Length of desired chromosome
+                        length, 
+                        # Vector of chromosomes that go with each window
+                        chrs, 
+                        # Vector of first positions for each window
+                        first_pos, 
+                        # Vector of last positions for each window
+                        last_pos, 
+                        # Vector of ViSHet (or other) values
+                        values)
     inds = findall(chrs.==name)
     firsts = first_pos[inds]
     lasts = last_pos[inds]
@@ -443,6 +485,9 @@ test3 = data_from_Darren("gw1", 121941280, windowed_pos_all.chrom,
                             windowed_pos_all.first_position, 
                             windowed_pos_all.last_position,
                             windowed_ViSHet_all)
+
+#= Apply the data_from_Darren function to get data from each chromosome as its
+    own separate vector. =#
 
 function collate_darren_data(names, lengths, chrs, first_pos, last_pos, values)
 
@@ -467,6 +512,8 @@ vals_from_darren = collate_darren_data(sorted_contig_names, sorted_contig_length
                             windowed_pos_all.first_position, 
                             windowed_pos_all.last_position,
                             windowed_ViSHet_all)
+
+# Actually plot all the data together!
 
 plot_windowed_chromosome_data(sorted_contig_names[1:19], sorted_contig_lengths[1:19], bins[1:19], vals_from_darren[1:19], sorted_densities[1:19];
     width_constant=.8, xtickstep=100)
